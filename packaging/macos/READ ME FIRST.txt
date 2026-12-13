@@ -1,0 +1,9 @@
+Ray Engine 0.2.0
+
+1. Drag "Ray Engine" onto the Applications folder.
+2. The first time: right-click Ray Engine in Applications, choose Open, then Open again.
+   (macOS asks because the app is not from the App Store.)
+   If it says the app is damaged, open Terminal and run:
+   xattr -cr "/Applications/Ray Engine.app"
+
+Your projects are saved in Documents/Ray Engine.
