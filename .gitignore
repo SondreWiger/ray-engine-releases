@@ -1,0 +1,6 @@
+target/
+dist/
+exports/
+team_project/
+collab_settings.json
+.DS_Store
