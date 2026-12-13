@@ -13,12 +13,12 @@ pub use text::{files, intro};
 pub const ROOT: &str = "projects";
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind { Scene, Farm, World }
+pub enum Kind { Scene, Farm, World, Space }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Scene, Kind::Farm, Kind::World];
+    pub const ALL: [Kind; 4] = [Kind::Scene, Kind::Farm, Kind::World, Kind::Space];
     pub fn name(self) -> &'static str {
-        match self { Kind::Scene => "3D scene (editor)", Kind::Farm => "Farm game", Kind::World => "Open world" }
+        match self { Kind::Scene => "3D scene (editor)", Kind::Farm => "Farm game", Kind::World => "Open world", Kind::Space => "Space (orbits)" }
     }
 }
 
@@ -137,7 +137,9 @@ pub fn open_folder(dir: &Path) {
 
 struct DemoDef { folder: &'static str, name: &'static str, kind: Kind, desc: &'static str }
 
-const DEMOS: [DemoDef; 4] = [
+const DEMOS: [DemoDef; 5] = [
+    DemoDef { folder: "demo_orbit_ship", name: "Demo: Ship in Orbit", kind: Kind::Space,
+        desc: "A small ship in a 400 km Earth orbit with four outward cameras. Burn, warp time, pop screens out to displays." },
     DemoDef { folder: "demo_editor_showcase", name: "Demo: Editor Showcase", kind: Kind::Scene,
         desc: "The built-in 3D scene: shapes, mirror, lights. Open it in the editor and press Play." },
     DemoDef { folder: "demo_cozy_farm_v2", name: "Demo: Cozy Farm", kind: Kind::Scene,

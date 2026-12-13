@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 mod guide;
 use guide::Guide;
 
-pub enum Open { Editor(Box<crate::editor::EditorApp>), Farm, World }
+pub enum Open { Editor(Box<crate::editor::EditorApp>), Farm, World, Space }
 
 struct MenuState {
     projects: Vec<Project>,
@@ -50,6 +50,7 @@ fn badge(ui: &mut egui::Ui, k: Kind) {
         Kind::Scene => ("3D", Color32::from_rgb(110, 170, 255)),
         Kind::Farm => ("FARM", Color32::from_rgb(140, 210, 120)),
         Kind::World => ("WORLD", Color32::from_rgb(240, 190, 100)),
+        Kind::Space => ("SPACE", Color32::from_rgb(170, 140, 255)),
     };
     ui.label(RichText::new(format!(" {t} ")).small().strong().color(Color32::from_rgb(20, 20, 24)).background_color(c));
 }
@@ -179,7 +180,7 @@ pub fn menu(ctx: &egui::Context, has_gpu: bool) -> Option<Open> {
         Some(Action::Rename(mut p, n)) => { p.name = n; p.touch(); m.projects = list(); None }
         Some(Action::Export(p)) => { s.export.open_for(&p); None } Some(Action::SetGroup(mut p, g)) => { p.group = g; p.save(); m.projects = list(); None } Some(Action::Guide(p)) => { s.guide.set(&p); s.guide.open = true; None }
         Some(Action::Open(mut p)) => {
-            if p.kind == Kind::World && !has_gpu { m.status = "The open world needs the GPU renderer, which isn't available.".into(); return None; }
+            if matches!(p.kind, Kind::World | Kind::Space) && !has_gpu { m.status = "The open world needs the GPU renderer, which isn't available.".into(); return None; }
             p.touch();
             m.projects = list();
             s.guide.set(&p);
@@ -189,6 +190,7 @@ pub fn menu(ctx: &egui::Context, has_gpu: bool) -> Option<Open> {
                 Kind::Scene => Open::Editor(Box::new(crate::editor::EditorApp::open_project(&p.scene_path()))),
                 Kind::Farm => Open::Farm,
                 Kind::World => Open::World,
+                Kind::Space => Open::Space,
             })
         }
     }

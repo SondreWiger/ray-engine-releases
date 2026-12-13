@@ -32,6 +32,11 @@ pub fn files(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("src/world/gpu.rs", "wgpu pipeline and WGSL shaders: terrain, water, sky, fog, tonemap."),
             ("src/world/mod.rs", "Module list for the world."),
         ],
+        Kind::Space => &[
+            ("src/space/orbit.rs", "Orbital mechanics: bodies, gravity, engines, orbital elements, the integrator and its tests."),
+            ("src/space/app.rs", "The demo: ship attitude, four cameras, screens (camera, light, explosion), pop-out windows, controls."),
+            ("src/space/gpu.rs", "WGSL shader: stars, Sun, Moon, Earth surface and clouds, and the ray-marched atmosphere."),
+        ],
     }
 }
 
@@ -73,5 +78,14 @@ Nothing is stored on disk. The terrain is calculated from math (noise) as you mo
 - app.rs: input, walking with gravity (J toggles flying), the settings panel (view distance, detail) and the stats.
 
 Good first edits: change the noise in height() for new landscapes, or the colors in surface_color().",
+
+        Kind::Space => "How Ship in Orbit is built
+
+The physics and the picture are separate. orbit.rs simulates; gpu.rs draws what four cameras on the ship see.
+- orbit.rs: a System of Bodies in metres and seconds (f64). Planets have mu (G times mass) and pull on everything; ships have mu 0, an Engine (thrust, Isp) and propellant. step(dt) runs a leapfrog integrator in sub-steps, so time warp keeps orbits stable. elements() gives apoapsis, periapsis, period and inclination relative to the parent body.
+- app.rs: the ship points prograde with its roof away from Earth. Each screen has a camera direction (yaw/pitch/FOV) on the hull, or acts as a light panel or explosion flash. Tick own window to put a screen in a separate window you can drag onto a monitor and make fullscreen.
+- gpu.rs: no meshes. Each pixel casts a ray: Earth (continents, clouds, city lights, ocean glint), Moon, stars and Sun, then the atmosphere is ray-marched as a volume for the blue limb and sunsets.
+
+Good first edits: change the orbit in System::earth_moon_ship, or the engine's thrust and Isp.",
     }
 }

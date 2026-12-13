@@ -12,6 +12,7 @@ mod physics;
 mod renderer;
 mod scene;
 mod scripting;
+mod space;
 mod style;
 mod ui;
 mod world;
@@ -25,6 +26,7 @@ enum Screen {
     Editor(Box<editor::EditorApp>),
     Farm(Box<farm::FarmGame>),
     World(Box<world::app::OpenWorld>),
+    Space(Box<space::app::SpaceDemo>),
 }
 
 struct Root { screen: Screen, gpu: Option<egui_wgpu::RenderState> }
@@ -86,6 +88,10 @@ impl App for Root {
                 w.update(ctx, frame);
                 if w.back_to_menu { next = Some(Screen::Menu); }
             }
+            Screen::Space(s) => {
+                s.update(ctx, frame);
+                if s.back_to_menu { next = Some(Screen::Menu); }
+            }
         }
         ui::overlay(ctx); projects::overlay(ctx); updater::ui(ctx);
         if let Some(s) = next { GRAVE.with(|g| g.borrow_mut().push(std::mem::replace(&mut self.screen, s))); }
@@ -99,7 +105,14 @@ fn main() -> Result<(), eframe::Error> { app_home();
         ..Default::default()
     };
     eframe::run_native("Ray Engine", options,
-        Box::new(|cc| Ok(Box::new(Root { screen: start_screen(), gpu: cc.wgpu_render_state.clone() }))))
+        Box::new(|cc| {
+            // RAY_START=space opens the orbit demo directly (handy for set-ups with screens attached)
+            let screen = match (std::env::var("RAY_START").as_deref(), &cc.wgpu_render_state) {
+                (Ok("space"), Some(rs)) => Screen::Space(Box::new(space::app::SpaceDemo::new(rs))),
+                _ => start_screen(),
+            };
+            Ok(Box::new(Root { screen, gpu: cc.wgpu_render_state.clone() }))
+        }))
 }
 mod projects;
 
@@ -109,6 +122,7 @@ fn menu(ctx: &eframe::egui::Context, gpu: &Option<eframe::egui_wgpu::RenderState
         projects::Open::Editor(e) => Some(Screen::Editor(e)),
         projects::Open::Farm => Some(Screen::Farm(Box::new(farm::FarmGame::default()))),
         projects::Open::World => gpu.as_ref().map(|rs| Screen::World(Box::new(world::app::OpenWorld::new(rs)))),
+        projects::Open::Space => gpu.as_ref().map(|rs| Screen::Space(Box::new(space::app::SpaceDemo::new(rs)))),
     }
 }
 mod editor_tools;
