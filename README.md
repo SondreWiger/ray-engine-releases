@@ -12,9 +12,9 @@ cargo run --release                 # run the editor
 packaging/macos/build_dmg.sh        # on a Mac: build dist/Ray-Engine-<version>.dmg
 ```
 
-Needs the Rust toolchain (stable). Releasing: bump `version` in `Cargo.toml`, push a tag
-`v<version>`; GitHub Actions builds the DMG and attaches it to a draft release. Publish the
-draft and the in-app updater offers it to everyone.
+Needs the Rust toolchain (stable). Releasing: bump `version` in `Cargo.toml`, run
+`packaging/macos/build_dmg.sh` on the Mac, then create a GitHub release tagged `v<version>`
+and attach the DMG from `dist/`. The in-app updater offers the newest release's DMG to everyone.
 
 ## Roadmap
 

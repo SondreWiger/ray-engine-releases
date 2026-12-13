@@ -26,10 +26,10 @@ ideas worth porting. This document covers three things:
 ## 2. Steps to "primary"
 
 **P0, done in this change:** the source of the released 0.2.0 is in git with a lockfile,
-CI type-checks it on macOS, Linux and Windows, and `packaging/macos/build_dmg.sh`
+and `packaging/macos/build_dmg.sh`
 rebuilds the DMG the same way as the release (binary, Info.plist, source in
-`Resources/source`, ad-hoc signature, Applications shortcut). Pushing a `v*` tag builds the
-DMG in GitHub Actions and attaches it to a draft release.
+`Resources/source`, ad-hoc signature, Applications shortcut). There is no hosted CI (no
+GitHub Actions on this account); checks run locally with `cargo check` / `cargo test`.
 
 **P1, hygiene (small, next):**
 - `collab.rs` puts the access token into the remote URL, so git saves it in plain text in
@@ -115,7 +115,6 @@ Cargo.toml, Cargo.lock      the ray_engine crate (unchanged 0.2.0 source)
 src/                        engine + editor
 update_repo.txt             repo the self-updater reads (SondreWiger/ray-engine-releases)
 packaging/macos/            Info.plist, READ ME FIRST.txt, build_dmg.sh
-.github/workflows/          ci.yml (check on 3 OSes), release.yml (tag -> DMG -> draft release)
 docs/PLAN.md                this plan
 ```
 
