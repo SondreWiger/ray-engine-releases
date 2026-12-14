@@ -29,14 +29,34 @@ RAY_START=space RAY_SPACE_TIME=2400 cargo run --release   # start 40 minutes int
 - Ships that hit a surface stop and stay attached to that body.
 
 Tests (`cargo test space::`): a 400 km orbit closes within 50 m after one period, energy drifts less than 1e-6
-over 20 orbits, the engine matches the rocket equation and cuts off when dry, a prograde burn raises apoapsis,
+over 20 orbits, an orbit typed in as elements reads back the same, the autopilot flies a hand-drawn square
+around Earth twice within 45 km of the line, an unlimited engine never loses mass, the engine matches the rocket equation and cuts off when dry, a prograde burn raises apoapsis,
 a Hohmann transfer lands within 0.1 % of geostationary radius, an orbit around a moving Earth is unchanged,
 the Moon's period comes out at 27.4 days, and the predicted path closes.
 
+### Control everything
+
+- **Propellant is unlimited by default** (Engine: untick "unlimited propellant" to get the rocket equation back,
+  Refuel to fill up). Max thrust goes from 1 kN to 5 MN.
+- **Instant change**: add any velocity (m/s) along prograde, normal or radial with one click; "Circularise here".
+- **Map** (M, or the Map / Both tabs): top-down on the orbit plane or from the north. Scroll zooms, right-drag pans.
+  - *Draw route*: drag a line around Earth. The ship starts flying it on autopilot right away (orange line,
+    ring = next point). Speed 0 means orbital speed; set max acceleration, loop on/off, Stop/Fly, Clear.
+    The autopilot cancels gravity, slows down for sharp corners and is cancelled when you burn by hand.
+  - *Place ship*: click anywhere outside the atmosphere to put the ship on a circular orbit through that point.
+  - Shows the coasting path, apoapsis/periapsis, the Moon and its orbit, a scale bar and the altitude under the cursor.
+- **Orbit editor**: type periapsis, apoapsis, inclination, node, periapsis angle and position, or pick ISS, GEO or
+  Molniya, then Apply.
+- **Ship attitude**: nose along the orbit, at the Moon, at the planet, or hold the current orientation, plus
+  yaw/pitch/roll offsets. The cameras turn with the ship.
+- **Time**: pause, warp from 0.1x to 100 000x, skip ahead 1 min / 10 min / 1 h / one orbit.
+- **Sun, Earth and Moon**: Sun direction and height, Earth spin speed and angle, Moon gravity on/off and Moon distance.
+- **Screens**: add (up to 16), rename and remove screens.
+
 ### Controls
 
-W/S prograde/retrograde, A/D anti-normal/normal, Q/E radial in/out (hold to burn), `,` and `.` change time
-warp, P pauses. The side panel has the same burn buttons, throttle, stats, orbit map and screen settings.
+W/S prograde/retrograde, A/D anti-normal/normal, Q/E radial in/out (hold to burn), `,` and `.` halve or double
+time warp, P pauses, M toggles the map. `RAY_SPACE_TAB=map` or `split` starts on the map. The side panel has the same burn buttons, throttle, stats, orbit map and screen settings.
 
 ### Screens
 

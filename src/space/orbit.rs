@@ -73,10 +73,12 @@ pub struct Engine {
     pub isp: f64,
     pub throttle: f64,
     pub direction: DVec3,
+    /// Never runs out of propellant (mass stays the same). On by default in the demo.
+    pub unlimited: bool,
 }
 
 impl Engine {
-    pub fn new(max_thrust: f64, isp: f64) -> Self { Self { max_thrust, isp, throttle: 0.0, direction: DVec3::ZERO } }
+    pub fn new(max_thrust: f64, isp: f64) -> Self { Self { max_thrust, isp, throttle: 0.0, direction: DVec3::ZERO, unlimited: false } }
     /// Propellant used per second at full throttle (kg/s)
     pub fn mass_flow(&self) -> f64 { self.max_thrust / (self.isp * G0) }
 }
@@ -99,21 +101,24 @@ pub struct Body {
     pub engine: Option<Engine>,
     /// Set when the body hits the surface of a massive body; it then rides along with it
     pub landed_on: Option<usize>,
+    /// A drawn route the body flies on autopilot (needs an engine)
+    pub route: Option<Route>,
 }
 
 impl Body {
     pub fn planet(name: &str, mu: f64, radius: f64) -> Self {
         Self { name: name.into(), mu, radius, pos: DVec3::ZERO, vel: DVec3::ZERO, parent: None, fixed: false,
-               mass: mu / 6.674_30e-11, dry_mass: 0.0, engine: None, landed_on: None }
+               mass: mu / 6.674_30e-11, dry_mass: 0.0, engine: None, landed_on: None, route: None }
     }
     pub fn ship(name: &str, wet_mass: f64, dry_mass: f64, engine: Engine) -> Self {
         Self { name: name.into(), mu: 0.0, radius: 5.0, pos: DVec3::ZERO, vel: DVec3::ZERO, parent: None, fixed: false,
-               mass: wet_mass, dry_mass, engine: Some(engine), landed_on: None }
+               mass: wet_mass, dry_mass, engine: Some(engine), landed_on: None, route: None }
     }
     pub fn fuel(&self) -> f64 { (self.mass - self.dry_mass).max(0.0) }
     /// Velocity change left in the tank (rocket equation)
     pub fn delta_v_left(&self) -> f64 {
         match &self.engine {
+            Some(e) if e.unlimited => f64::INFINITY,
             Some(e) if self.dry_mass > 0.0 => e.isp * G0 * (self.mass / self.dry_mass).ln(),
             _ => 0.0,
         }
@@ -133,7 +138,12 @@ pub struct Elements {
     pub apoapsis: f64,
     /// Orbital period (s); infinite for escape trajectories
     pub period: f64,
+    /// Angle along the orbit from periapsis (rad, 0..2pi). For circular orbits, measured from the ascending node.
     pub true_anomaly: f64,
+    /// Longitude of the ascending node (rad): where the orbit crosses the equator going north, from +X
+    pub lan: f64,
+    /// Argument of periapsis (rad): from the ascending node to periapsis, along the motion
+    pub arg_periapsis: f64,
     /// Specific orbital energy (J/kg)
     pub energy: f64,
 }
@@ -151,11 +161,136 @@ impl Elements {
         let periapsis = if e < 1.0 { a * (1.0 - e) } else { h.length_sq() / mu / (1.0 + e) };
         let apoapsis = if e < 1.0 { a * (1.0 + e) } else { f64::INFINITY };
         let period = if e < 1.0 { std::f64::consts::TAU * (a * a * a / mu).sqrt() } else { f64::INFINITY };
-        let true_anomaly = if e > 1e-9 {
-            let c = (ev.dot(r) / (e * rl)).clamp(-1.0, 1.0).acos();
-            if r.dot(v) < 0.0 { std::f64::consts::TAU - c } else { c }
-        } else { 0.0 };
-        Self { a, e, inclination, periapsis, apoapsis, period, true_anomaly, energy }
+        let hn = h / hl;
+        // Ascending node: where the orbit crosses the equator heading north (+Y)
+        let node = DVec3::Y.cross(hn);
+        let node = if node.length() > 1e-9 { node.normalize() } else { DVec3::X };
+        let lan = wrap(f64::atan2(-node.z, node.x));
+        let side = hn.cross(node);
+        let peri_dir = if e > 1e-9 { ev / e } else { node };
+        let arg_periapsis = if e > 1e-9 { wrap(f64::atan2(peri_dir.dot(side), peri_dir.dot(node))) } else { 0.0 };
+        let q = hn.cross(peri_dir);
+        let true_anomaly = wrap(f64::atan2(r.dot(q), r.dot(peri_dir)));
+        Self { a, e, inclination, periapsis, apoapsis, period, true_anomaly, lan, arg_periapsis, energy }
+    }
+}
+
+fn wrap(a: f64) -> f64 { a.rem_euclid(std::f64::consts::TAU) }
+
+/// Position and velocity (relative to the parent) for an orbit given by its shape and orientation.
+/// Altitudes are measured from the centre here: pass radius + altitude.
+pub fn state_from_orbit(mu: f64, periapsis: f64, apoapsis: f64, inclination: f64, lan: f64, arg_periapsis: f64,
+                        true_anomaly: f64) -> (DVec3, DVec3) {
+    let (rp, ra) = (periapsis.min(apoapsis), periapsis.max(apoapsis));
+    let a = (rp + ra) / 2.0;
+    let e = (ra - rp) / (ra + rp);
+    let node = DVec3::X.rotate(DVec3::Y, lan);
+    let h = DVec3::Y.rotate(node, inclination);
+    let p = node.rotate(h, arg_periapsis);
+    let q = h.cross(p);
+    let semi_latus = a * (1.0 - e * e);
+    let (s, c) = true_anomaly.sin_cos();
+    let r = semi_latus / (1.0 + e * c);
+    let pos = (p * c + q * s) * r;
+    let vel = (p * -s + q * (e + c)) * (mu / semi_latus).sqrt();
+    (pos, vel)
+}
+
+/// A path drawn on the map that a ship flies on autopilot. Points are relative to the
+/// ship's parent body, so the route moves with the planet.
+#[derive(Clone, Debug)]
+pub struct Route {
+    pub points: Vec<DVec3>,
+    /// Speed along the route (m/s); 0 = orbital speed for the current height
+    pub speed: f64,
+    pub looped: bool,
+    /// Index of the point being flown towards
+    pub next: usize,
+    /// Most acceleration the autopilot may use (m/s^2), on top of cancelling gravity
+    pub max_accel: f64,
+    pub active: bool,
+}
+
+impl Route {
+    pub fn new(points: Vec<DVec3>) -> Self {
+        Self { points, speed: 0.0, looped: true, next: 1, max_accel: 30.0, active: true }
+    }
+
+    fn segment(&self) -> Option<(DVec3, DVec3)> {
+        let n = self.points.len();
+        if n < 2 || self.next >= n { return None; }
+        let prev = if self.next == 0 { self.points[n - 1] } else { self.points[self.next - 1] };
+        Some((prev, self.points[self.next]))
+    }
+
+    fn speed_at(&self, r: DVec3, mu: f64) -> f64 {
+        if self.speed > 0.0 { self.speed } else { (mu / r.length().max(1.0)).sqrt() }
+    }
+
+    /// Acceleration (on top of gravity) that steers a ship at r, v towards and along the route.
+    /// `gravity` is the gravitational acceleration there, which the autopilot cancels.
+    pub fn command(&self, r: DVec3, v: DVec3, gravity: DVec3, mu: f64) -> DVec3 {
+        let Some((a, b)) = self.segment() else { return DVec3::ZERO };
+        if !self.active { return DVec3::ZERO; }
+        let seg = b - a;
+        let len = seg.length().max(1.0);
+        let t = ((r - a).dot(seg) / (len * len)).clamp(0.0, 1.0);
+        let closest = a + seg * t;
+        let speed = self.speed_at(r, mu).min(self.corner_limit(r));
+        let along = seg / len;
+        // Head along the segment, and pull back onto it with a 30 s time constant
+        let mut correction = (closest - r) / 30.0;
+        if correction.length() > speed { correction = correction.normalize() * speed; }
+        let want = along * speed + correction;
+        let mut acc = (want - v) / 5.0 - gravity;
+        let l = acc.length();
+        if l > self.max_accel { acc = acc * (self.max_accel / l); }
+        acc
+    }
+
+    /// Fastest speed that still lets the ship brake for the next sharp turn ahead
+    fn corner_limit(&self, r: DVec3) -> f64 {
+        let n = self.points.len();
+        let Some((_, mut b)) = self.segment() else { return f64::INFINITY };
+        let mut dir = (b - r).normalize();
+        let mut dist = (b - r).length();
+        let base = self.speed.max(1.0);
+        let brake = self.max_accel * 0.5;
+        let mut limit = f64::INFINITY;
+        let mut k = self.next;
+        for _ in 0..n.min(64) {
+            let k2 = if k + 1 < n { k + 1 } else if self.looped { 0 } else { break };
+            let c = self.points[k2];
+            let ndir = (c - b).normalize();
+            let cos = dir.dot(ndir).clamp(-1.0, 1.0);
+            if cos < 0.94 {
+                // Corner speed: tight turns are taken slowly, with turn radius v^2 / a kept small
+                let v_corner = (self.max_accel * 0.5 * (b - c).length().min(50_000.0) * (1.0 + cos)).sqrt();
+                limit = limit.min((v_corner * v_corner + 2.0 * brake * dist).sqrt());
+            }
+            dist += (c - b).length();
+            if dist > base * base / brake * 2.0 { break; }
+            dir = ndir;
+            b = c;
+            k = k2;
+        }
+        limit
+    }
+
+    /// Move on to the next point once the ship is past the current one
+    pub fn advance(&mut self, r: DVec3) {
+        let n = self.points.len();
+        if n < 2 { return; }
+        for _ in 0..n {
+            let Some((a, b)) = self.segment() else { break };
+            let seg = b - a;
+            let past = (r - a).dot(seg) >= seg.length_sq();
+            if !past { break; }
+            self.next += 1;
+            if self.next >= n {
+                if self.looped { self.next = 0; } else { self.active = false; self.next = n - 1; break; }
+            }
+        }
     }
 }
 
@@ -283,7 +418,10 @@ impl System {
         for (i, b) in self.bodies.iter().enumerate() {
             if b.fixed || b.landed_on.is_some() { out.push(DVec3::ZERO); continue; }
             let mut a = self.gravity_at(b.pos, i);
-            if let Some(e) = &b.engine {
+            if let (Some(route), Some(p)) = (b.route.as_ref().filter(|r| r.active), b.parent) {
+                let pb = &self.bodies[p];
+                a += route.command(b.pos - pb.pos, b.vel - pb.vel, a - self.gravity_at(pb.pos, p) * (!pb.fixed as u8 as f64), pb.mu);
+            } else if let Some(e) = &b.engine {
                 if e.throttle > 0.0 && b.mass > b.dry_mass && b.mass > 0.0 {
                     a += e.direction.normalize() * (e.max_thrust * e.throttle / b.mass);
                 }
@@ -314,15 +452,46 @@ impl System {
                 b.vel += *a * (h * 0.5);
             }
             self.collide();
+            self.advance_routes();
             self.time += h;
         }
         self.ride_along();
     }
 
+    fn advance_routes(&mut self) {
+        for i in 0..self.bodies.len() {
+            let Some(p) = self.bodies[i].parent else { continue };
+            let rel = self.bodies[i].pos - self.bodies[p].pos;
+            if let Some(route) = self.bodies[i].route.as_mut() { route.advance(rel); }
+        }
+    }
+
+    /// Put body `i` on any orbit around `parent`, given periapsis/apoapsis altitudes above the surface
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_orbit(&mut self, i: usize, parent: usize, peri_alt: f64, apo_alt: f64, inclination: f64,
+                     lan: f64, arg_periapsis: f64, true_anomaly: f64) {
+        let p = &self.bodies[parent];
+        let (r, v) = state_from_orbit(p.mu, p.radius + peri_alt, p.radius + apo_alt, inclination, lan, arg_periapsis, true_anomaly);
+        let (pp, pv) = (p.pos, p.vel);
+        let b = &mut self.bodies[i];
+        b.parent = Some(parent);
+        b.pos = pp + r;
+        b.vel = pv + v;
+        b.landed_on = None;
+    }
+
+    /// Add an instant velocity change (m/s) along a burn direction: free, no engine needed
+    pub fn kick(&mut self, i: usize, dir: BurnDir, dv: f64) {
+        if let Some(f) = self.orbit_frame(i) {
+            self.bodies[i].vel += dir.vector(&f) * dv;
+            self.bodies[i].landed_on = None;
+        }
+    }
+
     fn burn_propellant(&mut self, h: f64) {
         for b in &mut self.bodies {
             let Some(e) = b.engine.as_mut() else { continue };
-            if e.throttle <= 0.0 { continue; }
+            if e.throttle <= 0.0 || e.unlimited { continue; }
             b.mass = (b.mass - e.mass_flow() * e.throttle * h).max(b.dry_mass);
             if b.mass <= b.dry_mass { e.throttle = 0.0; }
         }
@@ -364,6 +533,7 @@ impl System {
     pub fn predict(&self, i: usize, duration: f64, points: usize) -> Vec<DVec3> {
         let mut sim = self.clone();
         sim.cut_engines();
+        for b in &mut sim.bodies { b.route = None; }
         let Some(parent) = sim.bodies[i].parent else { return Vec::new() };
         let dt = duration / points.max(1) as f64;
         let mut out = Vec::with_capacity(points + 1);
@@ -385,7 +555,9 @@ impl System {
         let earth = s.add(earth);
         let moon = s.add(Body::planet("Moon", MOON_MU, MOON_RADIUS));
         s.place_in_circular_orbit(moon, earth, MOON_DISTANCE - EARTH_RADIUS, 5.14f64.to_radians(), 2.2);
-        let ship = s.add(Body::ship("Ship", 12_000.0, 8_000.0, Engine::new(20_000.0, 320.0)));
+        let mut engine = Engine::new(20_000.0, 320.0);
+        engine.unlimited = true;
+        let ship = s.add(Body::ship("Ship", 12_000.0, 8_000.0, engine));
         s.place_in_circular_orbit(ship, earth, 400_000.0, 51.6f64.to_radians(), 0.0);
         (s, ship)
     }
@@ -521,6 +693,76 @@ mod tests {
         assert_eq!(s.bodies[ship].landed_on, Some(0));
         assert!(s.altitude(ship).unwrap().abs() < 1.0);
         let _ = TAU;
+    }
+
+    #[test]
+    fn unlimited_engine_never_runs_dry() {
+        let (mut s, ship) = System::earth_moon_ship();
+        let m0 = s.bodies[ship].mass;
+        assert!(s.bodies[ship].delta_v_left().is_infinite());
+        for _ in 0..3000 { s.aim(ship, BurnDir::Prograde, 1.0); s.step(1.0); }
+        assert_eq!(s.bodies[ship].mass, m0);
+        // 3000 s at 1.67 m/s^2 is ~5 km/s: far past what the tank held, and now on an escape path
+        assert!(s.elements(ship).unwrap().e > 0.9);
+    }
+
+    #[test]
+    fn orbit_from_elements_round_trips() {
+        let (mut s, _, ship) = earth_and_ship(400_000.0, 0.0);
+        let (peri, apo, inc, lan, argp, nu) = (300_000.0, 2_000_000.0, 0.7, 1.1, 2.3, 4.0);
+        s.set_orbit(ship, 0, peri, apo, inc, lan, argp, nu);
+        let el = s.elements(ship).unwrap();
+        assert!((el.periapsis - EARTH_RADIUS - peri).abs() < 1e-3);
+        assert!((el.apoapsis - EARTH_RADIUS - apo).abs() < 1e-3);
+        for (got, want) in [(el.inclination, inc), (el.lan, lan), (el.arg_periapsis, argp), (el.true_anomaly, nu)] {
+            assert!((got - want).abs() < 1e-9, "{got} vs {want}");
+        }
+    }
+
+    #[test]
+    fn autopilot_flies_a_drawn_square() {
+        // A square route around Earth at 1000 km: corners are far off any natural orbit
+        let (mut s, _, ship) = earth_and_ship(1_000_000.0, 0.0);
+        let r = EARTH_RADIUS + 1_000_000.0;
+        let corners: Vec<DVec3> = (0..4).map(|k| {
+            let a = k as f64 * TAU / 4.0;
+            DVec3::new(a.cos(), 0.0, -a.sin()) * (r * std::f64::consts::SQRT_2)
+        }).collect();
+        // densify the edges like a hand-drawn line
+        let mut pts = Vec::new();
+        for k in 0..4 {
+            let (a, b) = (corners[k], corners[(k + 1) % 4]);
+            for j in 0..20 { pts.push(a + (b - a) * (j as f64 / 20.0)); }
+        }
+        let mut route = Route::new(pts.clone());
+        route.speed = 6000.0;
+        route.next = 1;
+        s.place_in_circular_orbit(ship, 0, 1_000_000.0 * 1.0, 0.0, TAU / 8.0);
+        s.bodies[ship].pos = pts[0];
+        s.bodies[ship].route = Some(route);
+        s.max_step = 0.5;
+        let mut worst: f64 = 0.0;
+        let mut laps_seen = 0;
+        let mut last_next = 1;
+        for step in 0..(6 * 3600) {
+            s.step(1.0);
+            let rr = s.relative(ship).unwrap().0;
+            let next = s.bodies[ship].route.as_ref().unwrap().next;
+            if next < last_next { laps_seen += 1; }
+            last_next = next;
+            if step > 600 {
+                let d = pts.iter().enumerate().map(|(k, a)| {
+                    let b = pts[(k + 1) % pts.len()];
+                    let seg = b - *a;
+                    let t = ((rr - *a).dot(seg) / seg.length_sq()).clamp(0.0, 1.0);
+                    (rr - (*a + seg * t)).length()
+                }).fold(f64::INFINITY, f64::min);
+                worst = worst.max(d);
+            }
+        }
+        assert!(laps_seen >= 2, "only {laps_seen} laps");
+        eprintln!("worst deviation {worst:.0} m"); assert!(worst < 60_000.0, "strayed {worst} m from the route");
+        assert!(s.bodies[ship].landed_on.is_none());
     }
 
     #[test]
